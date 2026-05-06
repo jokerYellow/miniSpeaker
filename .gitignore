@@ -1,0 +1,78 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environment
+.venv/
+venv/
+ENV/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Project Specific
+.env
+.env.*
+config/.env
+config/.env.*
+logs/
+logs/**/*.wav
+logs/**/*.log
+logs/**/*.json
+models/*.bin
+models/*.ppn
+whisper.cpp/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+*.cover
+.hypothesis/
+
+# MyPy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Audio files
+*.wav
+*.mp3
+*.m4a
+*.flac
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+*~
+raspberry_pi_connect.md
+config/.env
+config/.env.macbook
+.specify
+.github

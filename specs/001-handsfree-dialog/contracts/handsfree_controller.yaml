@@ -1,0 +1,66 @@
+openapi: 3.0.3
+info:
+  title: Hands-Free Controller API
+  version: 0.1.0
+  description: >-
+    Internal HTTP/control surface for toggling the continuous dialog mode and
+    monitoring VAD health. Backed by the existing voice assistant runtime.
+servers:
+  - url: http://localhost:8081
+paths:
+  /handsfree/status:
+    get:
+      summary: Retrieve current hands-free mode status
+      tags: [HandsFree]
+      responses:
+        '200':
+          description: Current status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  mode:
+                    type: string
+                    enum: [idle, calibrating, listening, recording, paused]
+                  last_trigger_at:
+                    type: string
+                    format: date-time
+                  noise_profile_version:
+                    type: string
+        '503':
+          description: Listener offline
+  /handsfree/mode:
+    post:
+      summary: Enable or disable hands-free listening
+      tags: [HandsFree]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+                source:
+                  type: string
+                  description: e.g., "cli", "command_phrase"
+      responses:
+        '204':
+          description: Mode updated
+        '400':
+          description: Invalid payload
+  /handsfree/calibration:
+    post:
+      summary: Trigger noise calibration sequence
+      tags: [HandsFree]
+      responses:
+        '202':
+          description: Calibration started
+        '409':
+          description: Calibration already running
+components: {}
