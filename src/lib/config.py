@@ -69,6 +69,9 @@ class AssistantConfig:
     cpu_limit_percent: int = 90
     memory_limit_mb: int = 500
 
+    # Persona
+    persona: str = "sunny"
+
     # TTS Configuration
     tts_engine: str = "dashscope"
     tts_voice: str = "longanhuan"
@@ -308,6 +311,8 @@ class AssistantConfig:
                 # System
                 cpu_limit_percent=int(os.getenv("CPU_LIMIT_PERCENT", "90")),
                 memory_limit_mb=int(os.getenv("MEMORY_LIMIT_MB", "500")),
+                # Persona
+                persona=os.getenv("PERSONA", "sunny"),
                 # TTS
                 tts_engine=os.getenv("TTS_ENGINE", "dashscope"),
                 tts_voice=os.getenv("TTS_VOICE", "longanhuan"),

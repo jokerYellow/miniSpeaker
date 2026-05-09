@@ -17,6 +17,7 @@ import numpy as np
 from lib.config import AssistantConfig
 from lib.exceptions import AudioDeviceError, ConfigurationError, LLMError
 from lib.logger import get_logger, setup_logger
+from lib.personas import get_persona
 from lib.display import (
     print_header,
     print_status,
@@ -117,13 +118,10 @@ class RealtimeSession:
         self._last_assistant_text = ""
         self._interrupt_reference_text = ""
 
-        system_prompt = (
-            "你是一个可爱风格的助手，需要耐心，喜欢小朋友，返回的语句要口语化适合转语音，不要带有文本风格。"
-            "请用简洁明了的语言回答用户的问题。"
-            "如果涉及到童话故事、四大名著等故事，请尽量用生动有趣的描述。"
-        )
+        persona = get_persona(config.persona)
+        config.tts_voice = persona.voice
         self.conversation = self.conversation_manager.create_conversation(
-            system_prompt=system_prompt
+            system_prompt=persona.system_prompt
         )
 
     def _build_audio_recorder(self):

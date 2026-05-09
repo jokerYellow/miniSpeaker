@@ -11,6 +11,7 @@ import time
 
 from lib.config import AssistantConfig
 from lib.exceptions import ConfigurationError
+from lib.personas import PERSONAS, DEFAULT_PERSONA_KEY
 from services.realtime_session import RealtimeSession
 from services.aec_debug_collector import AECDebugCollector
 from services.aec_debug_server import AECDebugServer
@@ -33,6 +34,14 @@ def parse_arguments():
         default="config/.env",
         help="Path to configuration file (default: config/.env)",
     )
+    parser.add_argument(
+        "--persona",
+        type=str,
+        default=None,
+        choices=list(PERSONAS.keys()),
+        help=f"Persona to use (default: {DEFAULT_PERSONA_KEY}). "
+             + ", ".join(f"{k}={v.display_name}" for k, v in PERSONAS.items()),
+    )
     return parser.parse_args()
 
 
@@ -45,6 +54,8 @@ def main():
     try:
         # Load configuration
         config = AssistantConfig.from_env(args.config)
+        if args.persona:
+            config.persona = args.persona
         aec_debug_collector = None
 
         # Initialize logging - configure root logger for all modules
@@ -94,6 +105,7 @@ def main():
         logger.info(f"Config: {args.config}")
         logger.info(f"Mock mode: {args.mock}")
         logger.info("Realtime provider: %s", config.realtime_provider)
+        logger.info(f"Persona: {config.persona}")
         logger.info(f"Log level: {config.log_level}")
         logger.info(f"Log file: {config.log_file_path}")
         logger.info("=" * 60)
