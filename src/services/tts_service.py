@@ -13,13 +13,12 @@ from typing import Optional
 from dataclasses import dataclass
 
 from drivers.audio_player import AudioPlayer, PlaybackState
-from services.dashscope_tts_engine import DashScopeTTSEngine
-from services.edge_tts_engine import (
-    EdgeTTSEngine,
-    TTSRequest,
+from services.dashscope_tts_engine import (
     AudioData,
-    TTSConversionError,
+    DashScopeTTSEngine,
     NetworkError,
+    TTSConversionError,
+    TTSRequest,
 )
 from lib.text_preprocessor import TextPreprocessor
 
@@ -41,7 +40,7 @@ class CacheEntry:
 class TTSService:
     """TTS service that orchestrates conversion and playback."""
 
-    def __init__(self, config, engine=None, audio_player=None):
+    def __init__(self, config, engine=None, audio_player=None, audio_bridge=None):
         """Initialize TTS service.
 
         Args:
@@ -54,23 +53,21 @@ class TTSService:
 
         self.audio_player = audio_player or AudioPlayer(config.audio_output_device)
         self.preprocessor = TextPreprocessor()
-        
+
         # Cache management
         self.cache_enabled = config.tts_cache_enabled
         self.cache_dir = Path(config.tts_cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.cache_metadata: dict[str, CacheEntry] = {}
-        
+
         # Playback state
         self.current_state = PlaybackState.IDLE
-        
+
         logger.info(f"TTSService initialized (engine={self.engine.get_name()}, "
                    f"cache={'enabled' if self.cache_enabled else 'disabled'})")
 
     def _build_engine(self, config):
-        if config.tts_engine == "dashscope":
-            return DashScopeTTSEngine(config)
-        return EdgeTTSEngine(config)
+        return DashScopeTTSEngine(config)
 
     async def speak(self, text: str, use_cache: bool = True) -> bool:
         """Convert text to speech and play through audio device.
@@ -354,6 +351,12 @@ class TTSService:
 
     def stop(self) -> None:
         """Stop current playback."""
+        stop_live_stream = getattr(self.engine, "stop_live_stream", None)
+        if callable(stop_live_stream):
+            try:
+                stop_live_stream()
+            except Exception as e:
+                logger.warning(f"Failed to stop live TTS stream cleanly: {e}")
         self.audio_player.stop()
         self.current_state = PlaybackState.STOPPED
         logger.info("TTS playback stopped")
@@ -368,6 +371,7 @@ class TTSService:
 
     def cleanup(self) -> None:
         """Clean up resources."""
+        self.stop()
         self.audio_player.cleanup()
         logger.info("TTSService cleaned up")
 

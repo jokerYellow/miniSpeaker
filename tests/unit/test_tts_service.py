@@ -13,6 +13,7 @@ class FakeStreamingEngine:
         self.started = None
         self.chunks = []
         self.finished = False
+        self.stopped = False
 
     def get_name(self):
         return "dashscope"
@@ -29,9 +30,20 @@ class FakeStreamingEngine:
     def finish_live_stream(self):
         self.finished = True
 
+    def stop_live_stream(self):
+        self.stopped = True
+
 
 class FakeAudioPlayer:
+    def __init__(self):
+        self.stop_calls = 0
+        self.cleanup_calls = 0
+
+    def stop(self):
+        self.stop_calls += 1
+
     def cleanup(self):
+        self.cleanup_calls += 1
         return None
 
 
@@ -39,12 +51,16 @@ class FakeDashScopeSynthesizer:
     def __init__(self):
         self.calls = []
         self.completed = False
+        self.cancelled = False
 
     def streaming_call(self, text: str):
         self.calls.append(text)
 
     def streaming_complete(self):
         self.completed = True
+
+    def streaming_cancel(self):
+        self.cancelled = True
 
 
 def build_config():
@@ -75,6 +91,31 @@ def test_tts_service_delegates_live_streaming_to_engine():
     assert engine.finished is True
 
 
+def test_tts_service_stop_stops_audio_player_and_live_stream():
+    engine = FakeStreamingEngine()
+    player = FakeAudioPlayer()
+    service = TTSService(build_config(), engine=engine, audio_player=player)
+
+    service.start_live_stream()
+    service.stop()
+
+    assert player.stop_calls == 1
+    assert engine.stopped is True
+
+
+def test_tts_service_cleanup_stops_live_stream_before_player_cleanup():
+    engine = FakeStreamingEngine()
+    player = FakeAudioPlayer()
+    service = TTSService(build_config(), engine=engine, audio_player=player)
+
+    service.start_live_stream()
+    service.cleanup()
+
+    assert engine.stopped is True
+    assert player.stop_calls == 1
+    assert player.cleanup_calls == 1
+
+
 def test_dashscope_tts_engine_buffers_short_chunks_until_valid_text():
     config = SimpleNamespace(
         audio_output_device=None,
@@ -99,3 +140,20 @@ def test_dashscope_tts_engine_buffers_short_chunks_until_valid_text():
 
     engine.finish_live_stream()
     assert fake.completed is True
+
+
+def test_dashscope_tts_engine_stop_live_stream_cancels_sdk_stream():
+    config = SimpleNamespace(
+        audio_output_device=None,
+        dashscope_api_key="test-key",
+        dashscope_tts_model="cosyvoice-v3-flash",
+        dashscope_tts_base_url="wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+    )
+    engine = DashScopeTTSEngine(config)
+    fake = FakeDashScopeSynthesizer()
+    engine._build_synthesizer = lambda **kwargs: fake
+
+    engine.start_live_stream("longanhuan", 1.0, 0.8)
+    engine.stop_live_stream()
+
+    assert fake.cancelled is True

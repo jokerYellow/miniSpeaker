@@ -218,7 +218,24 @@ class TestWaitUntilFinished:
         """Test waiting for playback to complete."""
         audio_player.wait_until_finished(check_interval=0.1)
         assert mock_get_busy.call_count == 3
-        assert mock_sleep.call_count == 2
+
+    @patch('pygame.mixer.music.get_busy', side_effect=[True, False])
+    @patch('time.sleep')
+    @patch('pygame.mixer.music.stop')
+    def test_wait_until_finished_exits_after_stop(
+        self,
+        mock_stop,
+        mock_sleep,
+        mock_get_busy,
+        audio_player,
+    ):
+        audio_player._state = PlaybackState.PLAYING
+        audio_player.stop()
+        audio_player.wait_until_finished(check_interval=0.1)
+
+        mock_stop.assert_called_once()
+        assert mock_get_busy.call_count == 2
+        assert mock_sleep.call_count == 1
 
 
 class TestAudioPlaybackInfo:

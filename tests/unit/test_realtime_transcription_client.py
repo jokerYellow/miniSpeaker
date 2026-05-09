@@ -54,12 +54,21 @@ class FakeConversation:
 
     def append_audio(self, audio_b64: str):
         self.appended_audio.append(audio_b64)
+        self.callback.on_event({"type": "input_audio_buffer.speech_started"})
+        self.callback.on_event(
+            {
+                "type": "conversation.item.input_audio_transcription.text",
+                "text": "测试",
+                "stash": "一下",
+            }
+        )
         self.callback.on_event(
             {
                 "type": "conversation.item.input_audio_transcription.completed",
                 "transcript": "测试转录结果",
             }
         )
+        self.callback.on_event({"type": "input_audio_buffer.speech_stopped"})
 
     def end_session(self, timeout: int = 20):
         del timeout
@@ -69,7 +78,7 @@ class FakeConversation:
         self.close_calls += 1
 
 
-def test_dashscope_client_emits_final_events_from_callback():
+def test_dashscope_client_emits_realtime_events_from_callback():
     client = DashScopeRealtimeTranscriptionClient(
         build_config(),
         conversation_factory=FakeConversation,
@@ -85,10 +94,17 @@ def test_dashscope_client_emits_final_events_from_callback():
         )
     )
 
-    assert len(events) == 1
-    assert events[0].text == "测试转录结果"
-    assert events[0].is_final is True
-    assert events[0].source == "dashscope-realtime"
+    assert [event.event_type for event in events] == [
+        "speech_started",
+        "partial_transcript",
+        "final_transcript",
+        "speech_stopped",
+    ]
+    assert events[1].text == "测试"
+    assert events[1].metadata.get("full_text") == "测试一下"
+    assert events[2].text == "测试转录结果"
+    assert events[2].is_final is True
+    assert events[2].source == "dashscope-realtime"
     assert client._conversation.connected is True
     assert client._conversation.updated is not None
 

@@ -4,20 +4,56 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from datetime import datetime
 from typing import Optional
 
 import sounddevice as sd
 
-from services.edge_tts_engine import (
-    AudioData,
-    NetworkError,
-    TTSConversionError,
-    TTSRequest,
-)
-
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class TTSRequest:
+    """TTS conversion request."""
+    text: str
+    voice: str = "longanhuan"
+    speed: float = 1.0
+    volume: float = 0.8
+    format: str = "mp3"
+    priority: int = 0
+
+    def __post_init__(self):
+        if not self.text or not self.text.strip():
+            raise ValueError("Text cannot be empty")
+        if not 0.5 <= self.speed <= 2.0:
+            raise ValueError(f"Speed must be in [0.5, 2.0], got {self.speed}")
+        if not 0.0 <= self.volume <= 1.0:
+            raise ValueError(f"Volume must be in [0.0, 1.0], got {self.volume}")
+        if self.format not in ["mp3", "wav", "ogg"]:
+            raise ValueError(f"Unsupported format: {self.format}")
+
+
+@dataclass
+class AudioData:
+    """Generated audio data."""
+    file_path: Path
+    duration: float
+    format: str
+    sample_rate: int
+    channels: int
+    source_text: str
+    created_at: datetime
+    bitrate: Optional[int] = None
+
+
+class TTSConversionError(Exception):
+    """Raised when TTS conversion fails."""
+
+
+class NetworkError(Exception):
+    """Raised when network is required but unavailable."""
 
 try:
     import dashscope
@@ -30,12 +66,13 @@ except ImportError:  # pragma: no cover
 
 
 class _SoundDeviceCallback(ResultCallback):
-    """Play PCM bytes through a sounddevice output stream."""
+    """Play PCM bytes through sounddevice."""
 
     def __init__(self, output_device: Optional[str] = None):
         self.output_device = output_device
         self.stream = None
         self.error_message: Optional[str] = None
+        self._closed = False
 
     def on_open(self) -> None:
         self.stream = sd.RawOutputStream(
@@ -45,6 +82,7 @@ class _SoundDeviceCallback(ResultCallback):
             device=self.output_device,
         )
         self.stream.start()
+        self._closed = False
         logger.info("DashScope TTS websocket opened")
 
     def on_complete(self) -> None:
@@ -55,6 +93,7 @@ class _SoundDeviceCallback(ResultCallback):
         logger.error("DashScope TTS streaming failed: %s", message)
 
     def on_close(self) -> None:
+        self._closed = True
         if self.stream is not None:
             self.stream.stop()
             self.stream.close()
@@ -65,14 +104,23 @@ class _SoundDeviceCallback(ResultCallback):
         logger.debug("DashScope TTS event: %s", message)
 
     def on_data(self, data: bytes) -> None:
-        if self.stream is not None:
+        if self._closed or self.stream is None:
+            return
+        try:
             self.stream.write(data)
+        except Exception as exc:
+            self.error_message = str(exc)
+            self._closed = True
+            logger.warning("DashScope TTS output write ignored after stream close: %s", exc)
+
+    def abort(self) -> None:
+        self.on_close()
 
 
 class DashScopeTTSEngine:
     """TTS engine using DashScope CosyVoice."""
 
-    def __init__(self, config=None):
+    def __init__(self, config=None, output_sink=None):
         self.config = config
         self._streaming_callback: Optional[_SoundDeviceCallback] = None
         self._streaming_synthesizer = None
@@ -113,7 +161,7 @@ class DashScopeTTSEngine:
     def start_live_stream(self, voice: str, speed: float, volume: float) -> None:
         self._pending_text = ""
         self._streaming_callback = _SoundDeviceCallback(
-            output_device=getattr(self.config, "audio_output_device", None)
+            output_device=getattr(self.config, "audio_output_device", None),
         )
         self._streaming_synthesizer = self._build_synthesizer(
             voice=voice,
@@ -148,6 +196,25 @@ class DashScopeTTSEngine:
             self._streaming_synthesizer = None
             self._streaming_callback = None
             self._pending_text = ""
+
+    def stop_live_stream(self) -> None:
+        synthesizer = self._streaming_synthesizer
+        callback = self._streaming_callback
+        self._streaming_synthesizer = None
+        self._streaming_callback = None
+        self._pending_text = ""
+        if synthesizer is not None:
+            cancel_stream = getattr(synthesizer, "streaming_cancel", None)
+            if callable(cancel_stream):
+                try:
+                    cancel_stream()
+                except Exception as exc:
+                    logger.warning("Failed to cancel DashScope live stream cleanly: %s", exc)
+        if callback is not None:
+            try:
+                callback.abort()
+            except Exception as exc:
+                logger.warning("Failed to stop DashScope live stream cleanly: %s", exc)
 
     def get_name(self) -> str:
         return "dashscope"

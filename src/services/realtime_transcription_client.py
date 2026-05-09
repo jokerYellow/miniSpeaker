@@ -8,7 +8,7 @@ import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Callable, Iterable, Iterator, Optional
+from typing import Callable, Iterable, Iterator, Literal, Optional
 
 import numpy as np
 
@@ -36,12 +36,70 @@ class RealtimeTranscriptEvent:
     """A transcript update emitted by the realtime service."""
 
     text: str
+    event_type: Literal[
+        "speech_started",
+        "speech_stopped",
+        "partial_transcript",
+        "final_transcript",
+    ] = "final_transcript"
     is_final: bool = True
     event_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     timestamp: datetime = field(default_factory=datetime.now)
     source: str = "realtime"
     latency_ms: Optional[int] = None
     metadata: dict = field(default_factory=dict)
+
+    @classmethod
+    def speech_started(cls, *, source: str = "realtime", metadata: Optional[dict] = None):
+        return cls(
+            event_type="speech_started",
+            text="",
+            is_final=False,
+            source=source,
+            metadata=metadata or {},
+        )
+
+    @classmethod
+    def speech_stopped(cls, *, source: str = "realtime", metadata: Optional[dict] = None):
+        return cls(
+            event_type="speech_stopped",
+            text="",
+            is_final=False,
+            source=source,
+            metadata=metadata or {},
+        )
+
+    @classmethod
+    def partial_transcript(
+        cls,
+        text: str,
+        *,
+        source: str = "realtime",
+        metadata: Optional[dict] = None,
+    ):
+        return cls(
+            event_type="partial_transcript",
+            text=text,
+            is_final=False,
+            source=source,
+            metadata=metadata or {},
+        )
+
+    @classmethod
+    def final_transcript(
+        cls,
+        text: str,
+        *,
+        source: str = "realtime",
+        metadata: Optional[dict] = None,
+    ):
+        return cls(
+            event_type="final_transcript",
+            text=text,
+            is_final=True,
+            source=source,
+            metadata=metadata or {},
+        )
 
 
 class PlaceholderRealtimeTranscriptionClient:
@@ -101,9 +159,8 @@ class MockRealtimeTranscriptionClient:
             chunks_seen += 1
             if chunks_seen > len(self.scripted_transcripts):
                 break
-            yield RealtimeTranscriptEvent(
-                text=self.scripted_transcripts[chunks_seen - 1],
-                is_final=True,
+            yield RealtimeTranscriptEvent.final_transcript(
+                self.scripted_transcripts[chunks_seen - 1],
                 source="mock-realtime",
             )
 
@@ -142,9 +199,8 @@ class _DashScopeCallback(OmniRealtimeCallback):
                 transcript = response.get("transcript", "").strip()
                 if transcript:
                     self._event_queue.put(
-                        RealtimeTranscriptEvent(
-                            text=transcript,
-                            is_final=True,
+                        RealtimeTranscriptEvent.final_transcript(
+                            transcript,
                             source="dashscope-realtime",
                             metadata={"raw_event_type": event_type},
                         )
@@ -152,18 +208,38 @@ class _DashScopeCallback(OmniRealtimeCallback):
                 return
 
             if event_type == "conversation.item.input_audio_transcription.text":
-                logger.debug(
-                    "DashScope partial transcript: %s",
-                    (response.get("text", "") + response.get("stash", "")).strip(),
-                )
+                text_only = response.get("text", "").strip()
+                stash = response.get("stash", "").strip()
+                partial_text = (text_only + stash).strip()
+                logger.debug("DashScope partial transcript: %s", partial_text)
+                if text_only:
+                    self._event_queue.put(
+                        RealtimeTranscriptEvent.partial_transcript(
+                            text_only,
+                            source="dashscope-realtime",
+                            metadata={"raw_event_type": event_type, "full_text": partial_text},
+                        )
+                    )
                 return
 
             if event_type == "input_audio_buffer.speech_started":
                 logger.info("DashScope speech started")
+                self._event_queue.put(
+                    RealtimeTranscriptEvent.speech_started(
+                        source="dashscope-realtime",
+                        metadata={"raw_event_type": event_type},
+                    )
+                )
                 return
 
             if event_type == "input_audio_buffer.speech_stopped":
                 logger.info("DashScope speech stopped")
+                self._event_queue.put(
+                    RealtimeTranscriptEvent.speech_stopped(
+                        source="dashscope-realtime",
+                        metadata={"raw_event_type": event_type},
+                    )
+                )
                 return
 
             logger.debug("Ignoring DashScope realtime event type: %s", event_type)
@@ -214,6 +290,9 @@ class DashScopeRealtimeTranscriptionClient:
             self._conversation.update_session(
                 output_modalities=[MultiModality.TEXT],
                 enable_input_audio_transcription=True,
+                turn_detection_threshold=getattr(
+                    self.config, "realtime_turn_detection_threshold", 0.5
+                ),
                 transcription_params=TranscriptionParams(
                     language=self.config.realtime_language,
                     sample_rate=self.config.audio_sample_rate,

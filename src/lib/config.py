@@ -4,7 +4,7 @@ Loads configuration from environment variables and provides validation.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 from pathlib import Path
 from dotenv import load_dotenv
@@ -28,14 +28,32 @@ class AssistantConfig:
     realtime_api_base: Optional[str] = "wss://dashscope.aliyuncs.com/api-ws/v1/realtime"
     realtime_model: Optional[str] = "qwen3-asr-flash-realtime"
     realtime_chunk_duration: float = 0.8
+    realtime_interrupt_confirm_window: float = 0.6
+    realtime_barge_in_verify_timeout_ms: int = 2000
+    realtime_barge_in_min_text_length: int = 2
+    realtime_barge_in_ignore_fillers: list[str] = field(
+        default_factory=lambda: ["啊", "嗯", "呃", "诶", "哦"]
+    )
     realtime_connect_timeout: int = 10
     realtime_read_timeout: int = 60
+    realtime_turn_detection_threshold: float = 0.5
     dashscope_api_key: Optional[str] = None
 
     # Audio Configuration
     audio_sample_rate: int = 16000
     audio_channels: int = 1
     audio_device_index: Optional[int] = None
+    audio_enable_aec: bool = True
+    audio_aec_backend: str = "webrtc"
+    audio_aec_stream_delay_ms: int = 50
+    audio_aec_warmup_ms: int = 300
+    audio_aec_reference_lead_ms: int = 0
+    audio_barge_in_rms_threshold: float = 800.0
+    audio_vad_aggressiveness: int = 2
+    audio_vad_min_voice_duration_ms: int = 300
+    aec_debug_web_enabled: bool = False
+    aec_debug_web_port: int = 7072
+    aec_debug_max_windows: int = 200
 
     # Conversation Configuration
     max_conversation_history: int = 10
@@ -54,7 +72,6 @@ class AssistantConfig:
     # TTS Configuration
     tts_engine: str = "dashscope"
     tts_voice: str = "longanhuan"
-    tts_fallback_engine: str = "edge-tts"
     dashscope_tts_model: str = "cosyvoice-v3-flash"
     dashscope_tts_base_url: str = "wss://dashscope.aliyuncs.com/api-ws/v1/inference"
     tts_speed: float = 1.0
@@ -88,10 +105,50 @@ class AssistantConfig:
                 "realtime_chunk_duration must be between 0.1s and 5.0s"
             )
 
+        if not 0.1 <= self.realtime_interrupt_confirm_window <= 2.0:
+            raise ConfigurationError(
+                "realtime_interrupt_confirm_window must be between 0.1s and 2.0s"
+            )
+
+        if self.realtime_barge_in_verify_timeout_ms <= 0:
+            raise ConfigurationError("realtime_barge_in_verify_timeout_ms must be > 0")
+
+        if self.realtime_barge_in_min_text_length <= 0:
+            raise ConfigurationError("realtime_barge_in_min_text_length must be > 0")
+
         if self.audio_sample_rate <= 0:
             raise ConfigurationError(
                 f"audio_sample_rate must be > 0, got {self.audio_sample_rate}"
             )
+
+        if self.audio_aec_stream_delay_ms < 0:
+            raise ConfigurationError("audio_aec_stream_delay_ms must be >= 0")
+
+        if self.audio_aec_backend not in {"webrtc", "macos_voice_processing"}:
+            raise ConfigurationError(
+                "audio_aec_backend must be 'webrtc' or 'macos_voice_processing'"
+            )
+
+        if self.audio_aec_warmup_ms < 0:
+            raise ConfigurationError("audio_aec_warmup_ms must be >= 0")
+
+        if self.audio_aec_reference_lead_ms < 0:
+            raise ConfigurationError("audio_aec_reference_lead_ms must be >= 0")
+
+        if self.audio_barge_in_rms_threshold < 0:
+            raise ConfigurationError("audio_barge_in_rms_threshold must be >= 0")
+
+        if self.audio_vad_aggressiveness not in {0, 1, 2, 3}:
+            raise ConfigurationError("audio_vad_aggressiveness must be one of 0, 1, 2, 3")
+
+        if self.audio_vad_min_voice_duration_ms <= 0:
+            raise ConfigurationError("audio_vad_min_voice_duration_ms must be > 0")
+
+        if self.aec_debug_web_port <= 0 or self.aec_debug_web_port > 65535:
+            raise ConfigurationError("aec_debug_web_port must be between 1 and 65535")
+
+        if self.aec_debug_max_windows <= 0:
+            raise ConfigurationError("aec_debug_max_windows must be > 0")
 
         if self.max_conversation_history <= 0:
             raise ConfigurationError(
@@ -99,9 +156,9 @@ class AssistantConfig:
             )
 
         # Validate TTS configuration
-        if self.tts_engine not in ["edge-tts", "dashscope"]:
+        if self.tts_engine not in ["dashscope"]:
             raise ConfigurationError(
-                f"Invalid tts_engine: {self.tts_engine}. Must be 'edge-tts' or 'dashscope'"
+                f"Invalid tts_engine: {self.tts_engine}. Must be 'dashscope'"
             )
 
         if self.tts_engine == "dashscope" and not self.dashscope_api_key:
@@ -182,11 +239,30 @@ class AssistantConfig:
                 realtime_chunk_duration=float(
                     os.getenv("REALTIME_CHUNK_DURATION", "0.8")
                 ),
+                realtime_interrupt_confirm_window=float(
+                    os.getenv("REALTIME_INTERRUPT_CONFIRM_WINDOW", "0.6")
+                ),
+                realtime_barge_in_verify_timeout_ms=int(
+                    os.getenv("REALTIME_BARGE_IN_VERIFY_TIMEOUT_MS", "2000")
+                ),
+                realtime_barge_in_min_text_length=int(
+                    os.getenv("REALTIME_BARGE_IN_MIN_TEXT_LENGTH", "2")
+                ),
+                realtime_barge_in_ignore_fillers=[
+                    item.strip()
+                    for item in os.getenv(
+                        "REALTIME_BARGE_IN_IGNORE_FILLERS", "啊,嗯,呃,诶,哦"
+                    ).split(",")
+                    if item.strip()
+                ],
                 realtime_connect_timeout=int(
                     os.getenv("REALTIME_CONNECT_TIMEOUT", "10")
                 ),
                 realtime_read_timeout=int(
                     os.getenv("REALTIME_READ_TIMEOUT", "60")
+                ),
+                realtime_turn_detection_threshold=float(
+                    os.getenv("REALTIME_TURN_DETECTION_THRESHOLD", "0.5")
                 ),
                 dashscope_api_key=os.getenv("DASHSCOPE_API_KEY")
                 or os.getenv("REALTIME_API_KEY"),
@@ -196,6 +272,29 @@ class AssistantConfig:
                 audio_device_index=int(os.getenv("AUDIO_DEVICE_INDEX"))
                 if os.getenv("AUDIO_DEVICE_INDEX")
                 else None,
+                audio_enable_aec=os.getenv("AUDIO_ENABLE_AEC", "true").lower() == "true",
+                audio_aec_backend=os.getenv("AUDIO_AEC_BACKEND", "webrtc"),
+                audio_aec_stream_delay_ms=int(
+                    os.getenv("AUDIO_AEC_STREAM_DELAY_MS", "50")
+                ),
+                audio_aec_warmup_ms=int(os.getenv("AUDIO_AEC_WARMUP_MS", "300")),
+                audio_aec_reference_lead_ms=int(
+                    os.getenv("AUDIO_AEC_REFERENCE_LEAD_MS", "0")
+                ),
+                audio_barge_in_rms_threshold=float(
+                    os.getenv("AUDIO_BARGE_IN_RMS_THRESHOLD", "800")
+                ),
+                audio_vad_aggressiveness=int(
+                    os.getenv("AUDIO_VAD_AGGRESSIVENESS", "2")
+                ),
+                audio_vad_min_voice_duration_ms=int(
+                    os.getenv("AUDIO_VAD_MIN_VOICE_DURATION_MS", "300")
+                ),
+                aec_debug_web_enabled=os.getenv(
+                    "AEC_DEBUG_WEB_ENABLED", "false"
+                ).lower() == "true",
+                aec_debug_web_port=int(os.getenv("AEC_DEBUG_WEB_PORT", "7072")),
+                aec_debug_max_windows=int(os.getenv("AEC_DEBUG_MAX_WINDOWS", "200")),
                 # Conversation
                 max_conversation_history=int(os.getenv("MAX_CONVERSATION_HISTORY", "10")),
                 # Logging
@@ -212,7 +311,6 @@ class AssistantConfig:
                 # TTS
                 tts_engine=os.getenv("TTS_ENGINE", "dashscope"),
                 tts_voice=os.getenv("TTS_VOICE", "longanhuan"),
-                tts_fallback_engine=os.getenv("TTS_FALLBACK_ENGINE", "edge-tts"),
                 dashscope_tts_model=os.getenv(
                     "DASHSCOPE_TTS_MODEL", "cosyvoice-v3-flash"
                 ),

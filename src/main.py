@@ -7,10 +7,14 @@ Usage:
 import sys
 import argparse
 from pathlib import Path
+import time
 
 from lib.config import AssistantConfig
 from lib.exceptions import ConfigurationError
 from services.realtime_session import RealtimeSession
+from services.aec_debug_collector import AECDebugCollector
+from services.aec_debug_server import AECDebugServer
+from services.realtime_session_controller import RealtimeSessionController
 
 
 def parse_arguments():
@@ -35,10 +39,13 @@ def parse_arguments():
 def main():
     """Main entry point."""
     args = parse_arguments()
+    aec_debug_server = None
+    controller = None
 
     try:
         # Load configuration
         config = AssistantConfig.from_env(args.config)
+        aec_debug_collector = None
 
         # Initialize logging - configure root logger for all modules
         import logging
@@ -91,22 +98,70 @@ def main():
         logger.info(f"Log file: {config.log_file_path}")
         logger.info("=" * 60)
 
-        # Initialize and start realtime session
-        session = RealtimeSession(config, use_mock=args.mock)
-        session.start()
+        if config.aec_debug_web_enabled:
+            debug_dir = Path(config.audio_save_path) / "aec_debug"
+            aec_debug_collector = AECDebugCollector(
+                base_dir=debug_dir,
+                max_windows=config.aec_debug_max_windows,
+            )
+            controller = RealtimeSessionController(
+                lambda: RealtimeSession(
+                    config,
+                    use_mock=args.mock,
+                    aec_debug_collector=aec_debug_collector,
+                ),
+                auto_start=True,
+                before_start_callback=aec_debug_collector.reset,
+                after_stop_callback=aec_debug_collector.finalize_recording,
+            )
+            aec_debug_server = AECDebugServer(
+                collector=aec_debug_collector,
+                controller=controller,
+                host="127.0.0.1",
+                port=config.aec_debug_web_port,
+            )
+            aec_debug_server.start()
+            logger.info(
+                "AEC debug monitor running at http://127.0.0.1:%s",
+                aec_debug_server.port,
+            )
+            while True:
+                time.sleep(0.5)
+
+        else:
+            # Initialize and start realtime session
+            session = RealtimeSession(
+                config,
+                use_mock=args.mock,
+                aec_debug_collector=aec_debug_collector,
+                pre_stop_callback=aec_debug_server.stop if aec_debug_server is not None else None,
+            )
+            session.start()
 
     except ConfigurationError as e:
+        if controller is not None:
+            controller.shutdown()
+        if aec_debug_server is not None:
+            aec_debug_server.stop()
         print(f"❌ 配置错误: {e}")
         print(f"💡 请检查 {args.config} 文件是否正确配置")
         sys.exit(1)
 
     except KeyboardInterrupt:
+        if controller is not None:
+            controller.shutdown()
+        if aec_debug_server is not None:
+            aec_debug_server.stop()
         print("\n👋 再见！")
         if 'logger' in locals():
             logger.info("Voice Assistant stopped by user")
         sys.exit(0)
 
     except Exception as e:
+        if controller is not None:
+            controller.shutdown()
+        if aec_debug_server is not None:
+            aec_debug_server.stop()
         print(f"❌ 启动失败: {e}")
         import traceback
         traceback.print_exc()
