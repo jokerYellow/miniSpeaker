@@ -28,7 +28,6 @@ dependencies = [
     "pydub>=0.25.1",
     "requests>=2.31.0",
     "dashscope>=1.25.17",
-    "aec-audio-processing>=1.0.0",
     "webrtcvad>=2.0.10",
 ]
 

@@ -43,7 +43,7 @@ PERSONAS: dict[str, Persona] = {
     ]
 }
 
-DEFAULT_PERSONA_KEY = "sunny"
+DEFAULT_PERSONA_KEY = "story"
 
 
 def get_persona(key: str) -> Persona:
